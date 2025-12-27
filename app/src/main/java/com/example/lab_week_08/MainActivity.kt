@@ -1,5 +1,6 @@
 package com.example.lab_week_08
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
@@ -13,11 +14,10 @@ import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import com.example.lab_week_08.worker.FirstWorker
 import com.example.lab_week_08.worker.SecondWorker
-import android.content.Intent
+import com.example.lab_week_08.worker.ThirdWorker
 
 class MainActivity : AppCompatActivity() {
 
-    // Create an instance of WorkManager
     private lateinit var workManager: WorkManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,10 +27,16 @@ class MainActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            v.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                systemBars.bottom
+            )
             insets
         }
 
+        // Request notification permission (Android 13+)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -42,34 +48,36 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Initialize WorkManager
         workManager = WorkManager.getInstance(this)
 
-        // Create network constraints
         val networkConstraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
         val id = "001"
 
-        // First worker request
         val firstRequest = OneTimeWorkRequest.Builder(FirstWorker::class.java)
             .setConstraints(networkConstraints)
             .setInputData(getIdInputData(FirstWorker.INPUT_DATA_ID, id))
             .build()
 
-        // Second worker request
         val secondRequest = OneTimeWorkRequest.Builder(SecondWorker::class.java)
             .setConstraints(networkConstraints)
             .setInputData(getIdInputData(SecondWorker.INPUT_DATA_ID, id))
             .build()
 
-        // Execute workers sequentially
+        val thirdRequest = OneTimeWorkRequest.Builder(ThirdWorker::class.java)
+            .setConstraints(networkConstraints)
+            .setInputData(getIdInputData(ThirdWorker.INPUT_DATA_ID, id))
+            .build()
+
+        // Worker sequence: 1 → 2 → 3
         workManager.beginWith(firstRequest)
             .then(secondRequest)
+            .then(thirdRequest)
             .enqueue()
 
-        // Observe FirstWorker result
+        // Observer FirstWorker
         workManager.getWorkInfoByIdLiveData(firstRequest.id)
             .observe(this) { info ->
                 if (info != null && info.state.isFinished) {
@@ -77,7 +85,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-        // Observe SecondWorker result
+        // Observer SecondWorker → start first notification service
         workManager.getWorkInfoByIdLiveData(secondRequest.id)
             .observe(this) { info ->
                 if (info != null && info.state.isFinished) {
@@ -85,15 +93,21 @@ class MainActivity : AppCompatActivity() {
                     launchNotificationService()
                 }
             }
+
+        // Observer ThirdWorker → start second notification service
+        workManager.getWorkInfoByIdLiveData(thirdRequest.id)
+            .observe(this) { info ->
+                if (info != null && info.state.isFinished) {
+                    launchSecondNotificationService()
+                }
+            }
     }
 
-    // Build input data
     private fun getIdInputData(idKey: String, idValue: String): Data =
         Data.Builder()
             .putString(idKey, idValue)
             .build()
 
-    // Show toast
     private fun showResult(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -101,7 +115,7 @@ class MainActivity : AppCompatActivity() {
     private fun launchNotificationService() {
 
         NotificationService.trackingCompletion.observe(this) { id: String ->
-        showResult("Process for Notification Channel ID $id is done!")
+            showResult("Process for Notification Channel ID $id is done!")
         }
 
         val serviceIntent = Intent(this, NotificationService::class.java).apply {
@@ -114,4 +128,20 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun launchSecondNotificationService() {
+
+        SecondNotificationService.trackingCompletion.observe(this) { id: String ->
+            showResult("Process for Second Notification Channel ID $id is done!")
+        }
+
+        val serviceIntent =
+            Intent(this, SecondNotificationService::class.java).apply {
+                putExtra(SecondNotificationService.EXTRA_ID, "002")
+            }
+
+        androidx.core.content.ContextCompat.startForegroundService(
+            this,
+            serviceIntent
+        )
+    }
 }
